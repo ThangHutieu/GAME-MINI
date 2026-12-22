@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import confetti from "canvas-confetti";
 import { Dices } from "lucide-react";
 import { playDiceRoll, playWinSound } from "../lib/audio";
+
+const ROLL_MS = 2200;
 
 const targetRotations: Record<number, { x: number; y: number }> = {
   1: { x: 0, y: 0 },
@@ -13,208 +15,169 @@ const targetRotations: Record<number, { x: number; y: number }> = {
   4: { x: 90, y: 0 },
 };
 
-const Dot = ({ color, size = "w-[26px] h-[26px]" }: { color: "red" | "black", size?: string }) => (
-  <div 
-    className={`${size} rounded-full ${
-      color === 'red' ? 'bg-red-600' : 'bg-slate-900'
-    }`}
-    style={{
-      boxShadow: 'inset 0 4px 8px rgba(0,0,0,0.8), 0 1px 2px rgba(255,255,255,1)'
-    }}
-  />
-);
+/** Vị trí các chấm trên lưới 3x3 (đánh số 1-9) của từng mặt. */
+const faces: { value: number; transform: string; dots: number[] }[] = [
+  { value: 1, transform: "rotateY(0deg)", dots: [5] },
+  { value: 6, transform: "rotateY(180deg)", dots: [1, 3, 4, 6, 7, 9] },
+  { value: 2, transform: "rotateY(90deg)", dots: [1, 9] },
+  { value: 5, transform: "rotateY(-90deg)", dots: [1, 3, 5, 7, 9] },
+  { value: 3, transform: "rotateX(90deg)", dots: [1, 5, 9] },
+  { value: 4, transform: "rotateX(-90deg)", dots: [1, 3, 7, 9] },
+];
 
-const FaceContainer = ({ transform, children }: { transform: string, children: React.ReactNode }) => (
-  <div 
-    className="absolute inset-0 rounded-[18px] overflow-hidden"
-    style={{
-      transform,
-      background: 'linear-gradient(135deg, #ffffff 0%, #f8f9fa 40%, #e5e7eb 100%)',
-      border: '1px solid rgba(0,0,0,0.1)',
-      boxShadow: 'inset 0 0 15px rgba(0,0,0,0.05), inset 0 0 5px rgba(0,0,0,0.1)',
-      backfaceVisibility: 'hidden',
-      WebkitBackfaceVisibility: 'hidden',
-    }}
-  >
-    {children}
+type Rotation = { x: number; y: number; z: number };
+
+const Dice3D = ({ rotation, rollCount, tilt }: { rotation: Rotation; rollCount: number; tilt: string }) => (
+  <div className="die">
+    <div className="die-shadow" />
+    <motion.div
+      className="die-hop"
+      animate={rollCount ? { y: ["0%", "-95%", "0%", "-32%", "0%", "-8%", "0%"] } : undefined}
+      transition={{ duration: 1.7, times: [0, 0.22, 0.48, 0.64, 0.8, 0.9, 1], ease: "easeInOut" }}
+    >
+      <div className="die-tilt" style={{ transform: tilt }}>
+        <motion.div
+          className="die-cube"
+          initial={false}
+          animate={{ rotateX: rotation.x, rotateY: rotation.y, rotateZ: rotation.z }}
+          transition={{ duration: ROLL_MS / 1000, ease: [0.17, 0.67, 0.13, 1.04] }}
+        >
+          {faces.map(({ value, transform }) => (
+            <div
+              key={`core-${value}`}
+              className="die-core"
+              style={{ transform: `${transform} translateZ(calc(var(--s) * 0.485))` }}
+            />
+          ))}
+          {faces.map(({ value, transform, dots }) => (
+            <div
+              key={value}
+              className={`die-face ${value === 1 || value === 4 ? "red" : ""} ${value === 1 ? "one" : ""}`}
+              style={{ transform: `${transform} translateZ(calc(var(--s) / 2))` }}
+            >
+              {dots.map((d) => (
+                <i key={d} style={{ gridArea: `${Math.ceil(d / 3)} / ${((d - 1) % 3) + 1}` }} />
+              ))}
+            </div>
+          ))}
+        </motion.div>
+      </div>
+    </motion.div>
   </div>
 );
 
-const InnerCore = () => (
-  <div className="absolute top-[2px] left-[2px] w-[124px] h-[124px]" style={{ transformStyle: 'preserve-3d' }}>
-    {/* The core has no border radius and fills the gaps of the outer rounded corners */}
-    {['rotateY(0deg)', 'rotateY(180deg)', 'rotateY(90deg)', 'rotateY(-90deg)', 'rotateX(90deg)', 'rotateX(-90deg)'].map((transform, i) => (
-      <div key={i} className="absolute inset-0 bg-[#d1d5db]" style={{ transform: `${transform} translateZ(62px)` }} />
+/** Đĩa sứ men lam nhìn từ trên xuống. */
+const Plate = () => (
+  <svg className="plate-art" viewBox="-200 -200 400 400" aria-hidden="true">
+    <defs>
+      <radialGradient id="well" cx="42%" cy="36%" r="70%">
+        <stop offset="0" stopColor="#ffffff" />
+        <stop offset="1" stopColor="#d5e2f4" />
+      </radialGradient>
+    </defs>
+    <circle cx="9" cy="14" r="197" fill="#7d0711" />
+    <circle r="198" fill="#f8fbff" />
+    <circle r="193" fill="none" stroke="#1d4aa0" strokeWidth="5" />
+    <circle r="185" fill="none" stroke="#1d4aa0" strokeWidth="1.5" />
+    {Array.from({ length: 16 }, (_, i) => (
+      <g key={i} transform={`rotate(${i * 22.5})`}>
+        <path d="M0-143C-14-150-17-165 0-179C17-165 14-150 0-143Z" fill="#1d4aa0" />
+        <path d="M0-148C-7-153-8-162 0-170C8-162 7-153 0-148Z" fill="#9fc0ee" />
+        <g transform="rotate(11.25)" fill="none" stroke="#1d4aa0" strokeWidth="3" strokeLinecap="round">
+          <path d="M-13-150C-16-164-2-169 1-160C2-154-6-152-6-157" />
+          <path d="M13-172C16-158 5-150-2-148" />
+        </g>
+      </g>
     ))}
-  </div>
+    <circle r="137" fill="#1d4aa0" />
+    <circle r="132" fill="url(#well)" />
+    <path d="M-118-40A125 125 0 0 1-20-123" fill="none" stroke="#fff" strokeWidth="6" strokeLinecap="round" />
+  </svg>
 );
 
-const Dice3D = ({ rotation }: { rotation: { x: number; y: number; z: number } }) => {
-  return (
-    <div className="relative w-32 h-32">
-      {/* Ground shadow */}
-      <div className="absolute -bottom-8 left-1/2 -translate-x-1/2 w-28 h-8 bg-black/40 blur-[12px] rounded-[100%]" />
-      
-      <motion.div 
-        className="relative w-full h-full"
-        animate={{
-          rotateX: rotation.x,
-          rotateY: rotation.y,
-          rotateZ: rotation.z
-        }}
-        transition={{
-          duration: 2.2,
-          ease: [0.17, 0.67, 0.13, 1.04] // Bouncy realistic ease
-        }}
-        style={{ transformStyle: "preserve-3d" }}
-      >
-        <InnerCore />
-        
-        {/* Face 1 */}
-        <FaceContainer transform="rotateY(0deg) translateZ(64px)">
-          <div className="flex items-center justify-center w-full h-full">
-            <Dot color="red" size="w-14 h-14" />
-          </div>
-        </FaceContainer>
+const randomDirection = () => (Math.random() > 0.5 ? 1 : -1);
 
-        {/* Face 6 */}
-        <FaceContainer transform="rotateY(180deg) translateZ(64px)">
-          <div className="flex flex-col justify-between w-full h-full p-[18px]">
-            <div className="flex justify-between"><Dot color="black" /><Dot color="black" /></div>
-            <div className="flex justify-between"><Dot color="black" /><Dot color="black" /></div>
-            <div className="flex justify-between"><Dot color="black" /><Dot color="black" /></div>
-          </div>
-        </FaceContainer>
-
-        {/* Face 2 */}
-        <FaceContainer transform="rotateY(90deg) translateZ(64px)">
-          <div className="flex justify-between w-full h-full p-[20px]">
-            <div className="self-start"><Dot color="black" /></div>
-            <div className="self-end"><Dot color="black" /></div>
-          </div>
-        </FaceContainer>
-
-        {/* Face 5 */}
-        <FaceContainer transform="rotateY(-90deg) translateZ(64px)">
-          <div className="flex flex-col justify-between w-full h-full p-[20px] relative">
-            <div className="flex justify-between"><Dot color="black" /><Dot color="black" /></div>
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"><Dot color="black" /></div>
-            <div className="flex justify-between"><Dot color="black" /><Dot color="black" /></div>
-          </div>
-        </FaceContainer>
-
-        {/* Face 3 */}
-        <FaceContainer transform="rotateX(90deg) translateZ(64px)">
-          <div className="flex justify-between w-full h-full p-[18px]">
-            <div className="self-start"><Dot color="black" /></div>
-            <div className="self-center"><Dot color="black" /></div>
-            <div className="self-end"><Dot color="black" /></div>
-          </div>
-        </FaceContainer>
-
-        {/* Face 4 */}
-        <FaceContainer transform="rotateX(-90deg) translateZ(64px)">
-          <div className="flex flex-col justify-between w-full h-full p-[20px]">
-            <div className="flex justify-between"><Dot color="red" /><Dot color="red" /></div>
-            <div className="flex justify-between"><Dot color="red" /><Dot color="red" /></div>
-          </div>
-        </FaceContainer>
-
-      </motion.div>
-    </div>
-  );
-};
+/** Quay tiếp nhiều vòng rồi dừng đúng ở mặt `value`. */
+function nextRotation(current: Rotation, value: number, dir: Rotation): Rotation {
+  const base = targetRotations[value];
+  const spinsX = (Math.floor(Math.random() * 4) + 4) * 360;
+  const spinsY = (Math.floor(Math.random() * 4) + 4) * 360;
+  const spinsZ = (Math.floor(Math.random() * 2) + 2) * 360;
+  return {
+    x: current.x - (current.x % 360) + base.x + spinsX * dir.x,
+    y: current.y - (current.y % 360) + base.y + spinsY * dir.y,
+    z: current.z - (current.z % 360) + spinsZ * dir.z,
+  };
+}
 
 export default function DiceGame() {
   const [isRolling, setIsRolling] = useState(false);
-  const [result, setResult] = useState<number | null>(null);
+  const [result, setResult] = useState<[number, number] | null>(null);
+  const [rollCount, setRollCount] = useState(0);
+  const [rot1, setRot1] = useState<Rotation>({ x: -15, y: -25, z: 0 });
+  const [rot2, setRot2] = useState<Rotation>({ x: 25, y: 15, z: 0 });
+  const timer = useRef<number | undefined>(undefined);
 
-  const [rot1, setRot1] = useState({ x: -15, y: -25, z: 0 });
-  const [rot2, setRot2] = useState({ x: 25, y: 15, z: 0 });
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const rollDice = () => {
     if (isRolling) return;
-    
-    playDiceRoll(); // Trigger realistic dice rolling sound
-    
+
+    playDiceRoll();
     setIsRolling(true);
     setResult(null);
+    setRollCount((n) => n + 1);
 
     const v1 = Math.floor(Math.random() * 6) + 1;
     const v2 = Math.floor(Math.random() * 6) + 1;
+    const dir = { x: randomDirection(), y: randomDirection(), z: randomDirection() };
 
-    const base1 = targetRotations[v1];
-    const base2 = targetRotations[v2];
+    setRot1(nextRotation(rot1, v1, dir));
+    setRot2(nextRotation(rot2, v2, { x: -dir.x, y: -dir.y, z: -dir.z }));
 
-    const spinsX1 = (Math.floor(Math.random() * 4) + 4) * 360; 
-    const spinsY1 = (Math.floor(Math.random() * 4) + 4) * 360;
-    const spinsZ1 = (Math.floor(Math.random() * 2) + 2) * 360;
-    
-    const dirX1 = Math.random() > 0.5 ? 1 : -1;
-    const dirY1 = Math.random() > 0.5 ? 1 : -1;
-    const dirZ1 = Math.random() > 0.5 ? 1 : -1;
-
-    const nextX1 = rot1.x - (rot1.x % 360) + base1.x + (spinsX1 * dirX1);
-    const nextY1 = rot1.y - (rot1.y % 360) + base1.y + (spinsY1 * dirY1);
-    const nextZ1 = rot1.z - (rot1.z % 360) + (spinsZ1 * dirZ1);
-
-    const spinsX2 = (Math.floor(Math.random() * 4) + 4) * 360; 
-    const spinsY2 = (Math.floor(Math.random() * 4) + 4) * 360;
-    const spinsZ2 = (Math.floor(Math.random() * 2) + 2) * 360;
-
-    const nextX2 = rot2.x - (rot2.x % 360) + base2.x + (spinsX2 * (dirX1 * -1)); 
-    const nextY2 = rot2.y - (rot2.y % 360) + base2.y + (spinsY2 * (dirY1 * -1));
-    const nextZ2 = rot2.z - (rot2.z % 360) + (spinsZ2 * (dirZ1 * -1));
-
-    setRot1({ x: nextX1, y: nextY1, z: nextZ1 });
-    setRot2({ x: nextX2, y: nextY2, z: nextZ2 });
-
-    setTimeout(() => {
-      playWinSound(); // Trigger happy win chime
-      setResult(v1 + v2);
+    timer.current = window.setTimeout(() => {
+      playWinSound();
+      setResult([v1, v2]);
       setIsRolling(false);
       confetti({
         particleCount: 80,
         spread: 80,
         origin: { y: 0.7 },
-        colors: ["#e11d48", "#ffffff", "#4f46e5"]
+        colors: ["#ffc91f", "#ffffff", "#ff9db0"],
+        disableForReducedMotion: true,
       });
-    }, 2200); 
+    }, ROLL_MS);
   };
 
   return (
-    <div className="flex flex-col items-center justify-center p-8 w-full max-w-3xl mx-auto min-h-[500px] bg-neutral-900/40 backdrop-blur-xl rounded-3xl shadow-2xl border border-white/10">
-      <div className="mb-20 flex space-x-12 sm:space-x-20 mt-8" style={{ perspective: '1200px' }}>
-        <Dice3D rotation={rot1} />
-        <Dice3D rotation={rot2} />
+    <div className="dice-game">
+      <div className="plate">
+        <Plate />
+        <div className="dice-pair">
+          <Dice3D rotation={rot1} rollCount={rollCount} tilt="rotateX(-10deg) rotateY(16deg) rotateZ(-9deg)" />
+          <Dice3D rotation={rot2} rollCount={rollCount} tilt="rotateX(-10deg) rotateY(-14deg) rotateZ(7deg)" />
+        </div>
       </div>
 
-      <div className="h-24 flex items-center justify-center flex-col w-full">
-        {result !== null && !isRolling && (
-          <motion.div 
-            initial={{ opacity: 0, y: 20, scale: 0.8 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            className="text-center bg-white/5 px-12 py-4 rounded-2xl border border-white/10"
-          >
-            <p className="text-neutral-400 font-medium mb-1 uppercase tracking-widest text-sm">Kết Quả</p>
-            <h2 className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-br from-white to-neutral-400 drop-shadow-sm">
-              {result} Điểm
-            </h2>
-          </motion.div>
-        )}
+      <div className="dice-panel">
+        <div className="score" aria-live="polite">
+          {result ? (
+            <motion.div initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }}>
+              <span className="score-label">Kết quả</span>
+              <strong>{result[0] + result[1]} Điểm</strong>
+              <span className="score-sum">
+                {result[0]} + {result[1]}
+              </span>
+            </motion.div>
+          ) : (
+            <p>{isRolling ? "Xí ngầu đang lăn..." : "Bấm nút để đổ hai viên xí ngầu."}</p>
+          )}
+        </div>
+        <button className="play" onClick={rollDice} disabled={isRolling}>
+          <Dices aria-hidden="true" className={isRolling ? "animate-spin" : ""} />
+          {isRolling ? "Đang đổ..." : "Đổ Xí Ngầu"}
+        </button>
       </div>
-
-      <button
-        onClick={rollDice}
-        disabled={isRolling}
-        className="mt-8 relative group flex items-center justify-center space-x-3 text-white font-bold py-5 px-14 rounded-full shadow-lg hover:shadow-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed text-xl w-72 overflow-hidden hover:scale-105 active:scale-95"
-      >
-        <div className="absolute inset-0 bg-gradient-to-r from-rose-600 to-indigo-600 opacity-90 group-hover:opacity-100 transition-opacity" />
-        <span className="relative z-10 flex items-center space-x-2">
-          <Dices className={`w-6 h-6 ${isRolling ? "animate-spin" : ""}`} />
-          <span>{isRolling ? "Đang đổ..." : "Đổ Xí Ngầu"}</span>
-        </span>
-      </button>
     </div>
   );
 }
